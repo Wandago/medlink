@@ -150,6 +150,63 @@
 }
 .chat-menu-dropdown button:hover { background:var(--surface-2); }
 .chat-attach-btn[aria-expanded="true"] { background:var(--accent-strong); }
+
+/* Study group chat */
+.chat-container {
+  --chat-ease:cubic-bezier(.22,.7,.2,1);
+  min-height:400px; border-color:color-mix(in srgb,var(--border-strong) 75%,transparent);
+  border-radius:24px; box-shadow:0 18px 50px color-mix(in srgb,var(--text) 9%,transparent),0 2px 8px color-mix(in srgb,var(--text) 4%,transparent);
+}
+.chat-container .chat-messages {
+  min-height:0; padding:22px clamp(15px,3vw,42px); gap:10px; overscroll-behavior:contain; scrollbar-width:thin;
+  background-color:color-mix(in srgb,var(--surface-2) 75%,var(--surface));
+  background-image:radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--sky) 8%,transparent),transparent 28rem),
+    radial-gradient(ellipse at 0% 100%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 30rem),
+    radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--text-3) 13%,transparent) 1px,transparent 0);
+  background-size:auto,auto,22px 22px;
+}
+.chat-container .chat-messages::before { content:none; }
+.chat-container .chat-msg {
+  max-width:min(74%,620px); padding:10px 13px; border:1px solid var(--border); border-radius:17px 17px 17px 5px;
+  background:var(--surface); color:var(--text); overflow-wrap:anywhere; white-space:pre-wrap;
+  box-shadow:0 2px 8px color-mix(in srgb,var(--text) 6%,transparent);
+}
+.chat-container .chat-msg.mine {
+  border:1px solid color-mix(in srgb,var(--accent) 19%,transparent); border-radius:17px 17px 5px 17px;
+  background:linear-gradient(125deg,color-mix(in srgb,var(--accent-soft) 88%,var(--surface)),color-mix(in srgb,var(--sky) 12%,var(--accent-soft)));
+  color:var(--text);
+}
+.chat-container .chat-meta { color:var(--text-3); font-size:10px; font-weight:600; letter-spacing:0; margin-bottom:4px; }
+.chat-container .chat-input-area {
+  flex-shrink:0; padding:14px 18px; gap:10px;
+  background:linear-gradient(110deg,var(--surface),color-mix(in srgb,var(--accent-soft) 22%,var(--surface)));
+}
+.chat-container .chat-input-area > input:not([hidden]) {
+  min-height:44px; border-radius:16px!important; background:var(--surface);
+  transition:box-shadow .22s var(--chat-ease),border-color .22s var(--chat-ease);
+}
+.chat-container .chat-input-area > input:focus {
+  border-color:var(--accent)!important; box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 13%,transparent);
+}
+.chat-container .group-send { min-height:44px; border-radius:15px; gap:7px; }
+.chat-container .group-send svg { display:block; width:17px; height:17px; }
+.chat-container .chat-attach-btn { min-height:44px; border-radius:15px; }
+.chat-container .group-chat-empty { margin:auto; padding:10px 16px; background:var(--surface); border:1px solid var(--border); border-radius:15px; color:var(--text-2); font-size:13px; text-align:center; }
+.chat-container .chat-msg.poll-message, .chat-container .chat-msg.mine.poll-message { border:0; padding:8px; background:transparent; box-shadow:none; }
+.chat-container .poll-card { white-space:normal; }
+.chat-container .poll-option-btn { transition:background-color .22s var(--chat-ease),border-color .22s var(--chat-ease); }
+@media(max-width:760px) {
+  .chat-container { min-height:360px; border-radius:19px; }
+  .chat-container .chat-messages { padding:15px; }
+  .chat-container .chat-msg { max-width:86%; }
+  .chat-container .chat-input-area { padding:10px; gap:7px; }
+}
+@media(max-width:480px) {
+  .chat-container .group-send { width:44px; padding:0; font-size:0; gap:0; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .chat-container *, .chat-container *::before, .chat-container *::after { transition:none!important; animation:none!important; }
+}
 </style>
 </head>
 <body>
@@ -212,6 +269,7 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
 
   let groups = loadGroups();
   let activeGroupId = null;
+  let refreshActiveChat = null;
 
   document.addEventListener("click", event => {
     if (event.target.closest && event.target.closest(".chat-menu-wrapper")) return;
@@ -241,6 +299,7 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
   });
 
   function renderView() {
+    refreshActiveChat = null;
     root.replaceChildren();
 
     if (activeGroupId) {
@@ -392,8 +451,8 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
     ]);
 
     // Main Chat Area
-    const chatMsgs = el("div", { class: "chat-messages" });
-    (g.messages || []).forEach(msg => {
+    const chatMsgs = el("div", { class: "chat-messages", role: "log", "aria-label": "Group messages" });
+    function makeChatMessage(msg) {
       const isMine = msg.sender === me.username;
       
       let contentNode = el("div", {}, [msg.text]);
@@ -423,7 +482,7 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
               msg.userVotes[me.username] = optionIndex;
               msg.votes[optionIndex] = Number(msg.votes[optionIndex] || 0) + 1;
               saveGroups(groups);
-              renderView();
+              paintChat(false, true);
             }
           }, [
             el("span", { class: "poll-bar", style: "width:" + pct + "%" }),
@@ -441,18 +500,39 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
         ]);
       }
 
-      chatMsgs.appendChild(el("div", { class: "chat-msg" + (isMine ? " mine" : "") + (msg.type === "poll" ? " poll-message" : "") }, [
+      return el("div", { class: "chat-msg" + (isMine ? " mine" : "") + (msg.type === "poll" ? " poll-message" : "") }, [
         el("div", { class: "chat-meta" }, ["@" + msg.sender + " · " + (msg.time || "")]),
         contentNode
-      ]));
-    });
-    // Scroll to bottom
-    setTimeout(() => chatMsgs.scrollTop = chatMsgs.scrollHeight, 10);
+      ]);
+    }
+
+    let painted = 0;
+    function paintChat(stick = false, changed = false) {
+      const oldTop = chatMsgs.scrollTop;
+      const nearBottom = chatMsgs.scrollHeight - chatMsgs.clientHeight - oldTop < 60;
+      const all = g.messages || [];
+      if (changed || painted > all.length) {
+        chatMsgs.replaceChildren();
+        painted = 0;
+      }
+      if (all.length) {
+        const empty = qs(".group-chat-empty", chatMsgs);
+        if (empty) empty.remove();
+        all.slice(painted).forEach(msg => chatMsgs.appendChild(makeChatMessage(msg)));
+      } else if (!chatMsgs.firstChild) {
+        chatMsgs.appendChild(el("div", { class: "group-chat-empty" }, ["Start the conversation with your group."]));
+      }
+      painted = all.length;
+      chatMsgs.scrollTop = stick || nearBottom ? chatMsgs.scrollHeight : oldTop;
+    }
+    refreshActiveChat = () => paintChat(true);
+    paintChat(true);
 
     const chatInput = el("input", {
       type: "text",
-      placeholder: "Write a message...",
-      style: "flex:1;padding:10px 14px;border:1px solid var(--border);border-radius:10px;"
+      placeholder: "Write a message…",
+      maxlength: "2000",
+      "aria-label": "Write a group message"
     });
 
     const imagePicker = el("input", { type: "file", accept: "image/*", hidden: true, "aria-label": "Choose an image to share" });
@@ -498,7 +578,7 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
             MedLink.toast("There isn't enough browser storage to save this image.", "error");
             return;
           }
-          renderView();
+          if (refreshActiveChat) refreshActiveChat();
         };
         image.src = reader.result;
       };
@@ -543,14 +623,17 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
         if (!text) return;
         g.messages = g.messages || [];
         g.messages.push({ sender: me.username, type: "text", text, time: "Just now" });
-        saveGroups(groups);
+        if (!saveGroups(groups)) { g.messages.pop(); MedLink.toast("There isn’t enough browser storage to save this message.", "error"); return; }
         chatInput.value = "";
-        renderView();
+        paintChat(true);
+        chatInput.focus({ preventScroll: true });
       }
     }, [
       menuWrap,
       chatInput,
-      el("button", { class: "btn btn-primary" }, ["Send"])
+      el("button", { class: "btn btn-primary group-send", type: "submit", "aria-label": "Send message" }, [
+        el("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="m22 2-11 11"/></svg>' }), "Send"
+      ])
     ]);
 
     const mainChat = el("div", { class: "chat-container" }, [
@@ -559,6 +642,7 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
     ]);
 
     root.append(header, mainChat);
+    requestAnimationFrame(() => { if (chatMsgs.isConnected) chatMsgs.scrollTop = chatMsgs.scrollHeight; });
   }
 
   function renderGroupCard_old(g) {
@@ -655,7 +739,7 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
         return;
       }
       close();
-      renderView();
+      if (refreshActiveChat) refreshActiveChat();
     });
     const close = MedLink.modal("Create a poll", form);
   }
