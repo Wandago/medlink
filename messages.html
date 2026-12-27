@@ -122,9 +122,12 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   const dayLabel = ts => new Date(ts).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 
   function paintMessages(body, id, stick) {
+    const thread = messages.filter(m => otherOf(m) === id).slice().reverse();
+    const key = thread.map(m => m.id).join(",");
+    if (body.dataset.messageKey === key) return;
+    body.dataset.messageKey = key;
     const oldTop = body.scrollTop;
     const nearBottom = body.scrollHeight - body.clientHeight - oldTop < 60;
-    const thread = messages.filter(m => otherOf(m) === id).slice().reverse();
     const nodes = [];
     let day = "";
     thread.forEach(m => {
@@ -215,7 +218,7 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
         await api.markRead(id);
         const now = new Date().toISOString();
         messages.forEach(m => { if (m.sender_id === id && m.recipient_id === me.id && !m.read_at) m.read_at = now; });
-        renderItems();
+        if (!search.value.trim()) renderItems();
       } catch (err) { console.warn(err); }
     }
   }
@@ -236,7 +239,7 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   if (to && to !== me.username) {
     const u = await api.profileByUsername(to);
     if (u) { people.set(u.id, u); await open(u.id); }
-    else MedLink.toast("That user doesn't exist.", "error");
+    else { MedLink.toast("That user doesn't exist.", "error"); renderAll(); }
   } else if (!isMobile()) {
     const first = conversations()[0];
     if (first) await open(first.otherId); else renderAll();
