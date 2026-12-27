@@ -13,15 +13,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="messages.css">
 </head>
 <body>
 <main id="page" hidden>
 <div class="fade-in card messages-shell">
   <div class="conv-list" id="convList">
-    <div style="padding:16px;font-weight:700;font-size:15px;">Messages</div>
+    <div class="messages-heading"><span>Messages</span><small>Your conversations</small></div>
     <div class="msg-search-wrap">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input type="text" id="userSearch" placeholder="Find @username to message" aria-label="Find a student to message">
+      <input type="text" id="userSearch" placeholder="Search students by name or username" aria-label="Find a student to message">
     </div>
     <div id="convItems"></div>
   </div>
@@ -38,6 +39,7 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   const listEl = qs("#convList"), threadEl = qs("#convThread"), itemsEl = qs("#convItems"), search = qs("#userSearch");
   const isMobile = () => window.innerWidth <= 860;
   let messages = [];
+  let refreshPending = null;
   const people = new Map();       // id -> profile
   let openId = null;
   let signature = "";
@@ -45,13 +47,19 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   const otherOf = m => (m.sender_id === me.id ? m.recipient_id : m.sender_id);
 
   async function refresh() {
-    messages = await api.myMessages();
+    if (refreshPending) return refreshPending;
+    refreshPending = (async () => {
+    const fetched = await api.myMessages();
+    const fetchedIds = new Set(fetched.map(m => m.id));
+    messages = [...messages.filter(m => !fetchedIds.has(m.id) && m.sender_id === me.id && (!fetched.length || +new Date(m.created_at) >= +new Date(fetched[0].created_at))), ...fetched];
     const missing = [...new Set(messages.map(otherOf))].filter(id => !people.has(id));
     if (missing.length) (await api.profilesByIds(missing)).forEach(p => people.set(p.id, p));
     const sig = messages.length + ":" + (messages[0] ? messages[0].id + messages.filter(m => !m.read_at).length : "");
     const changed = sig !== signature;
     signature = sig;
     return changed;
+    })();
+    try { return await refreshPending; } finally { refreshPending = null; }
   }
 
   function conversations() {
@@ -68,8 +76,8 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   let searchSeq = 0;
   async function renderItems() {
     const q = search.value.trim();
+    const mySeq = ++searchSeq;
     if (q) {
-      const mySeq = ++searchSeq;
       itemsEl.replaceChildren(MedLink.loadingState());
       let found = [];
       try { found = (await api.search(q)).profiles.slice(0, 8); } catch (err) { MedLink.reportError(err); }
@@ -105,42 +113,84 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   }
 
   let draft = "";
+  const drafts = new Map();
+  let threadBody = null;
+  let threadInput = null;
+  let threadId = null;
+  let sending = false;
+  const timeLabel = ts => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const dayLabel = ts => new Date(ts).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+
+  function paintMessages(body, id, stick) {
+    const thread = messages.filter(m => otherOf(m) === id).slice().reverse();
+    const key = thread.map(m => m.id).join(",");
+    if (body.dataset.messageKey === key) return;
+    body.dataset.messageKey = key;
+    const oldTop = body.scrollTop;
+    const nearBottom = body.scrollHeight - body.clientHeight - oldTop < 60;
+    const nodes = [];
+    let day = "";
+    thread.forEach(m => {
+      const nextDay = dayLabel(m.created_at);
+      if (nextDay !== day) { day = nextDay; nodes.push(el("div", { class: "message-day" }, [day])); }
+      nodes.push(el("div", { class: "bubble " + (m.sender_id === me.id ? "me" : "them"), title: new Date(m.created_at).toLocaleString() }, [
+        el("span", { class: "message-text" }, [m.body]),
+        el("span", { class: "message-time" }, [timeLabel(m.created_at)]),
+      ]));
+    });
+    if (!nodes.length) nodes.push(el("div", { class: "message-start" }, ["Start the conversation with " + (people.get(id)?.full_name || "this student").split(" ")[0] + "."]));
+    body.replaceChildren(...nodes);
+    body.scrollTop = stick || nearBottom ? body.scrollHeight : oldTop;
+  }
+
   function renderThread() {
     const u = openId ? people.get(openId) : null;
     if (!u) {
-      threadEl.replaceChildren(el("div", { class: "faint thread-empty" }, ["Pick a conversation, or search a username to start a new one."]));
+      threadBody = null; threadInput = null; threadId = null;
+      threadEl.replaceChildren(el("div", { class: "thread-empty" }, [
+        el("div", { class: "thread-empty-icon", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-5 3v-6A7.5 7.5 0 1 1 20 11.5Z"/></svg>' }),
+        el("strong", {}, ["Your messages"]),
+        el("span", {}, ["Select a conversation or search for a student to get started."]),
+      ]));
       return;
     }
-    const prevInput = qs("input", threadEl);
-    if (prevInput) draft = prevInput.value;
+    const prevInput = threadInput;
+    if (prevInput && threadId === openId) draft = prevInput.value;
     const header = el("div", { class: "thread-header" }, [
-      el("button", { class: "icon-btn", type: "button", "aria-label": "Back to conversations", style: isMobile() ? "" : "display:none;", onclick: () => { openId = null; renderAll(); } }, ["‹"]),
+      el("button", { class: "icon-btn message-back", type: "button", "aria-label": "Back to conversations", onclick: () => { if (threadInput && threadId) drafts.set(threadId, threadInput.value); openId = null; renderAll(); } }, ["‹"]),
       MedLink.avatarNode(u, "sm", true),
       el("a", { href: profileHref(u) }, [u.full_name + " ", el("span", { class: "faint", style: "font-weight:400;font-size:12.5px;" }, ["@" + u.username])]),
     ]);
-    const thread = messages.filter(m => otherOf(m) === openId).slice().reverse();
-    const body = el("div", { class: "thread-body" }, thread.length
-      ? thread.map(m => el("div", { class: "bubble " + (m.sender_id === me.id ? "me" : "them"), title: new Date(m.created_at).toLocaleString() }, [m.body]))
-      : [el("div", { class: "faint", style: "margin:auto;font-size:13px;" }, [`Start your conversation with ${u.full_name.split(" ")[0]}.`])]);
+    const body = el("div", { class: "thread-body", role: "log", "aria-label": "Conversation messages" });
+    paintMessages(body, openId, true);
     const input = el("input", { type: "text", maxlength: "2000", placeholder: "Write a message…", "aria-label": "Write a message" });
     input.value = draft;
-    const send = el("button", { class: "btn btn-primary", type: "submit" }, ["Send"]);
+    input.addEventListener("input", () => { draft = input.value; });
+    const send = el("button", { class: "btn btn-primary message-send", type: "submit", "aria-label": "Send message" }, [
+      el("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="m22 2-11 11"/></svg>' }), "Send",
+    ]);
     const form = el("form", { class: "thread-input" }, [input, send]);
     form.addEventListener("submit", async e => {
       e.preventDefault();
       const text = input.value.trim();
-      if (!text) return;
+      if (!text || sending) return;
+      const recipient = openId;
+      sending = true;
       send.disabled = true;
       try {
-        const m = await api.sendMessage(openId, text);
-        messages.unshift(m);
-        draft = "";
-        renderAll(true);
-      } catch (err) { MedLink.reportError(err); send.disabled = false; }
+        const m = await api.sendMessage(recipient, text);
+        if (!messages.some(x => x.id === m.id)) messages.unshift(m);
+        if (openId === recipient && threadInput === input) {
+          if (input.value.trim() === text) { input.value = ""; draft = ""; drafts.delete(recipient); }
+          paintMessages(body, recipient, true);
+        }
+        if (!search.value.trim()) renderItems();
+      } catch (err) { MedLink.reportError(err); }
+      finally { sending = false; send.disabled = false; }
     });
+    threadBody = body; threadInput = input; threadId = openId;
     threadEl.replaceChildren(header, body, form);
-    body.scrollTop = body.scrollHeight;
-    if (!isMobile() || openId) input.focus({ preventScroll: true });
+    if (!isMobile()) input.focus({ preventScroll: true });
   }
 
   function renderAll(skipItems) {
@@ -156,8 +206,11 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   }
 
   async function open(id) {
+    if (threadId === id && openId === id) return;
+    if (threadInput && threadId) drafts.set(threadId, threadInput.value);
     openId = id;
-    draft = "";
+    draft = drafts.get(id) || "";
+    threadId = null; threadInput = null;
     const unread = messages.some(m => m.sender_id === id && m.recipient_id === me.id && !m.read_at);
     renderAll();
     if (unread) {
@@ -165,14 +218,20 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
         await api.markRead(id);
         const now = new Date().toISOString();
         messages.forEach(m => { if (m.sender_id === id && m.recipient_id === me.id && !m.read_at) m.read_at = now; });
-        renderItems();
+        if (!search.value.trim()) renderItems();
       } catch (err) { console.warn(err); }
     }
   }
 
   let searchTimer;
-  search.addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderItems, 250); });
-  window.addEventListener("resize", () => renderAll());
+  search.addEventListener("input", () => { ++searchSeq; clearTimeout(searchTimer); searchTimer = setTimeout(renderItems, 220); });
+  let wasMobile = isMobile();
+  window.addEventListener("resize", () => {
+    if (wasMobile === isMobile()) return;
+    wasMobile = isMobile();
+    listEl.style.display = isMobile() && openId ? "none" : "block";
+    threadEl.style.display = isMobile() && !openId ? "none" : "flex";
+  });
 
   itemsEl.replaceChildren(MedLink.loadingState());
   await refresh();
@@ -180,7 +239,7 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
   if (to && to !== me.username) {
     const u = await api.profileByUsername(to);
     if (u) { people.set(u.id, u); await open(u.id); }
-    else MedLink.toast("That user doesn't exist.", "error");
+    else { MedLink.toast("That user doesn't exist.", "error"); renderAll(); }
   } else if (!isMobile()) {
     const first = conversations()[0];
     if (first) await open(first.otherId); else renderAll();
@@ -192,8 +251,15 @@ MedLink.run({ page: "messages" }, async ({ api, me }) => {
     if (document.hidden) return;
     try {
       if (await refresh()) {
-        renderAll();
-        if (openId && messages.some(m => m.sender_id === openId && m.recipient_id === me.id && !m.read_at)) await open(openId);
+        if (!search.value.trim()) renderItems();
+        if (threadBody && threadId === openId) paintMessages(threadBody, openId, false);
+        if (openId && messages.some(m => m.sender_id === openId && m.recipient_id === me.id && !m.read_at)) {
+          const id = openId;
+          await api.markRead(id);
+          const now = new Date().toISOString();
+          messages.forEach(m => { if (m.sender_id === id && m.recipient_id === me.id && !m.read_at) m.read_at = now; });
+          if (!search.value.trim()) renderItems();
+        }
       }
     } catch (err) { console.warn(err); }
   }, POLL_MS);
