@@ -291,7 +291,16 @@
     return def ? def.src : "";
   }
   function siteImageUrl(slot) {
-    return (siteImageMap[slot] && siteImageMap[slot].url) || siteImageDefault(slot);
+    return privateMediaUrl((siteImageMap[slot] && siteImageMap[slot].url) || siteImageDefault(slot));
+  }
+  function privateMediaUrl(value) {
+    if (!value) return value;
+    try {
+      var u = new URL(value, location.href), base = new URL(ctx.sb ? ctx.sb.supabaseUrl : (window.MEDLINK_CONFIG || {}).SUPABASE_URL).origin;
+      var prefix = "/storage/v1/object/public/site-media/";
+      if (u.origin === base && u.pathname.startsWith(prefix)) return location.origin + "/api/resource-view?publishedMedia=" + encodeURIComponent(decodeURIComponent(u.pathname.slice(prefix.length)));
+    } catch (e) { /* use the original built-in image */ }
+    return value;
   }
   function cssUrl(url) { return 'url("' + String(url).replace(/["\\\n\r]/g, "") + '")'; }
   function applySiteImages(root) {
@@ -317,7 +326,7 @@
     } catch (err) { console.warn("[MedLink] site images:", errorMessage(err)); }
   }
   function communityImage(c) {
-    return (c && c.image_url) || (typeof COMMUNITY_IMAGES !== "undefined" && c && COMMUNITY_IMAGES[c.id]) || "";
+    return privateMediaUrl((c && c.image_url) || (typeof COMMUNITY_IMAGES !== "undefined" && c && COMMUNITY_IMAGES[c.id]) || "");
   }
   function communityColor(c) {
     var id = String((c && c.id) || ""), h = 0;
@@ -607,6 +616,15 @@
     return { kind: "image", blob: await res.blob(), pages: Number(res.headers.get("x-page-count")) || 1 };
   }
 
+  async function mediaRequest(name, action) {
+    var token = ctx.clerk && ctx.clerk.session ? await ctx.clerk.session.getToken() : null;
+    if (!token) throw new Error("Please sign in to view this image.");
+    var url = "/api/resource-view?media=" + encodeURIComponent(name || "");
+    var res = await fetch(url, { method: action === "delete" ? "DELETE" : "GET", headers: { Authorization: "Bearer " + token }, cache: "no-store" });
+    if (!res.ok) throw new Error("The image could not be opened.");
+    return action === "list" ? res.json() : action === "delete" ? null : res.blob();
+  }
+
   function sb() { return ctx.sb; }
   function myId() { return ctx.clerk && ctx.clerk.user ? ctx.clerk.user.id : null; }
 
@@ -695,6 +713,35 @@
     },
     resource: async function (id) {
       return must(await sb().from("resources").select(RES_SELECT).eq("id", id).maybeSingle());
+    },
+        uploadPrivateImage: async function (file) {
+      var ext = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[file.type];
+      if (!ext || file.size > 8 * 1024 * 1024) throw new Error("Choose a JPG, PNG or WebP image under 8 MB.");
+      var path = myId() + "/" + crypto.randomUUID() + "." + ext;
+      must(await sb().storage.from("private-images").upload(path, file, { contentType: file.type, upsert: false }));
+      return path;
+    },
+    privateImage: async function (path) {
+      var token = ctx.clerk && ctx.clerk.session ? await ctx.clerk.session.getToken() : null;
+      if (!token) throw new Error("Please sign in to view this image.");
+      var res = await fetch("/api/resource-view?attachment=" + encodeURIComponent(path), { headers: { Authorization: "Bearer " + token }, cache: "no-store" });
+      if (!res.ok) throw new Error("This image could not be opened.");
+      return res.blob();
+    },
+    showPrivateImage: async function (img, path) {
+      var blob = await api.privateImage(path);
+      var url = URL.createObjectURL(blob);
+      img.addEventListener("load", function () { URL.revokeObjectURL(url); }, { once: true });
+      img.addEventListener("error", function () { URL.revokeObjectURL(url); }, { once: true });
+      img.draggable = false;
+      img.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+      img.src = url;
+    },
+    removePrivateImage: async function (path) {
+      var token = ctx.clerk && ctx.clerk.session ? await ctx.clerk.session.getToken() : null;
+      if (!token) throw new Error("Please sign in.");
+      var res = await fetch("/api/resource-view?attachment=" + encodeURIComponent(path), { method: "DELETE", headers: { Authorization: "Bearer " + token } });
+      if (!res.ok) throw new Error("This image could not be removed.");
     },
     uploadResource: async function (f) {
       if (!/\.(pdf|doc|docx|ppt|pptx|png|jpe?g|webp|txt)$/i.test(f.file.name)) throw new Error("Choose a PDF, Word, PowerPoint, image or text file for the protected reader.");
@@ -1024,14 +1071,20 @@
       await refreshSiteImages();
     },
     media: async function () {
-      var rows = must(await sb().storage.from(MEDIA_BUCKET).list("", { limit: 500, sortBy: { column: "created_at", order: "desc" } }));
-      return rows.filter(function (f) { return f.id && f.name !== ".emptyFolderPlaceholder"; }).map(function (f) {
-        return { name: f.name, size: f.metadata ? f.metadata.size : 0, type: f.metadata ? f.metadata.mimetype : "",
+      var rows = await mediaRequest("", "list");
+      return rows.filter(function (f) { return f.name && f.name !== ".emptyFolderPlaceholder"; }).map(function (f) {
+        return { name: f.name, size: f.size || 0, type: f.type || "",
                  created_at: f.created_at, url: api.admin.mediaUrl(f.name) };
       });
     },
+    mediaPreview: async function (name) {
+      var token = ctx.clerk && ctx.clerk.session ? await ctx.clerk.session.getToken() : null;
+      var res = await fetch("/api/resource-view?publishedMedia=" + encodeURIComponent(name), { headers: { Authorization: "Bearer " + token }, cache: "no-store" });
+      if (!res.ok) throw new Error("Image unavailable.");
+      return res.blob();
+    },
     mediaUrl: function (name) {
-      return sb().storage.from(MEDIA_BUCKET).getPublicUrl(name).data.publicUrl;
+      return location.origin + "/api/resource-view?publishedMedia=" + encodeURIComponent(name);
     },
     uploadMedia: async function (file) {
       var safe = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-60) || "image";
@@ -1041,7 +1094,7 @@
       return { name: name, url: api.admin.mediaUrl(name) };
     },
     deleteMedia: async function (name) {
-      must(await sb().storage.from(MEDIA_BUCKET).remove([name]));
+      await mediaRequest(name, "delete");
       track("admin_media_delete", { name: name });
     },
 
@@ -1669,6 +1722,7 @@
     ICONS: ICONS,
     ROLE_LABELS: ROLE_LABELS,
     siteImageUrl: siteImageUrl,
+    privateMediaUrl: privateMediaUrl,
     siteImageDefault: siteImageDefault,
     applySiteImages: applySiteImages,
     cssUrl: cssUrl,
