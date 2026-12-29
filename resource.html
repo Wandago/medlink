@@ -13,6 +13,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<style>
+.protected-reader { margin:16px 0; border:1px solid var(--border); border-radius:16px; overflow:hidden; background:var(--surface-2); user-select:none; -webkit-user-select:none; }
+.protected-stage { min-height:160px; display:grid; place-items:center; padding:12px; }
+.protected-page { display:block; max-width:100%; height:auto; background:white; box-shadow:var(--shadow-sm); pointer-events:none; }
+.protected-controls { display:flex; justify-content:center; align-items:center; gap:12px; padding:10px; border-top:1px solid var(--border); }
+.protected-controls[hidden] { display:none; }
+</style>
 </head>
 <body>
 <main id="page" hidden>
@@ -44,20 +51,44 @@ MedLink.run({ page: "study" }, async ({ api, me }) => {
   const saved = await api.savedIds();
   let isSaved = saved.has(r.id);
   let saves = count(r.saved_resources);
-  const viewUrl = api.fileUrl(r.file_path);
-  const downloadUrl = api.fileUrl(r.file_path, true);
-
-  let preview;
-  if (r.file_type === "application/pdf") {
-    preview = el("iframe", { class: "doc-preview", src: viewUrl, title: "Preview of " + r.title, loading: "lazy" });
-  } else if (/^image\//.test(r.file_type)) {
-    preview = el("img", { class: "doc-preview doc-preview-img", src: viewUrl, alt: r.title });
-  } else {
-    preview = el("div", { class: "doc-placeholder" }, [
-      `${MedLink.fileExt(r.file_name)} file — ${r.file_name} ${formatBytes(r.file_size) ? "(" + formatBytes(r.file_size) + ")" : ""}`,
-      el("br"), "Preview isn't available for this format — download to open it.",
-    ]);
+  const preview = el("div", { class: "protected-reader", "aria-label": "Resource viewer" });
+  const stage = el("div", { class: "protected-stage" });
+  const pageLabel = el("span", { class: "faint", "aria-live": "polite" });
+  let page = 1, pages = 1, imageUrl = "", request = 0;
+  const prev = el("button", { class: "btn btn-ghost btn-sm", type: "button", onclick: () => showPage(page - 1) }, ["Previous"]);
+  const next = el("button", { class: "btn btn-ghost btn-sm", type: "button", onclick: () => showPage(page + 1) }, ["Next"]);
+  const controls = el("div", { class: "protected-controls" }, [prev, pageLabel, next]);
+  preview.append(stage, controls);
+  preview.addEventListener("contextmenu", e => e.preventDefault());
+  preview.addEventListener("dragstart", e => e.preventDefault());
+  async function showPage(n) {
+    if (n < 1 || n > pages) return;
+    const ticket = ++request;
+    prev.disabled = next.disabled = true;
+    stage.replaceChildren(MedLink.loadingState());
+    try {
+      const data = await api.resourcePreview(r.id, n);
+      if (ticket !== request) return;
+      if (data.kind !== "image") {
+        stage.replaceChildren(MedLink.emptyState(data.message || "This format cannot be displayed in the reader."));
+        controls.hidden = true;
+        return;
+      }
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = URL.createObjectURL(data.blob);
+      page = n; pages = data.pages;
+      stage.replaceChildren(el("img", { class: "protected-page", src: imageUrl, alt: r.title + ", page " + page, draggable: "false" }));
+      pageLabel.textContent = "Page " + page + " of " + pages;
+      controls.hidden = pages <= 1;
+    } catch (err) {
+      if (ticket !== request) return;
+      stage.replaceChildren(MedLink.emptyState(MedLink.errorMessage(err), el("button", { class: "btn btn-ghost btn-sm", type: "button", onclick: () => showPage(n) }, ["Try again"])));
+    } finally {
+      if (ticket === request) { prev.disabled = page <= 1; next.disabled = page >= pages; }
+    }
   }
+  window.addEventListener("pagehide", () => { if (imageUrl) URL.revokeObjectURL(imageUrl); });
+  showPage(1);
 
   const saveBtn = el("button", { class: "btn btn-ghost", type: "button" });
   const paintSave = () => { saveBtn.textContent = (isSaved ? "✓ Saved" : "🔖 Save") + " · " + saves; };
@@ -71,20 +102,7 @@ MedLink.run({ page: "study" }, async ({ api, me }) => {
     saveBtn.disabled = false;
   });
 
-  const shareBtn = el("button", { class: "btn btn-ghost", type: "button", onclick: async () => {
-    const url = location.href;
-    try {
-      MedLink.track("resource_share", { id: r.id });
-      if (navigator.share) await navigator.share({ title: r.title, url });
-      else { await navigator.clipboard.writeText(url); MedLink.toast("Link copied."); }
-    } catch (e) { /* share sheet dismissed */ }
-  } }, ["↗ Share"]);
-
-  const actions = el("div", { class: "wrap-gap" }, [
-    el("a", { class: "btn btn-primary", href: downloadUrl, rel: "noopener", onclick: () => MedLink.track("resource_download", { id: r.id, title: r.title, unit: r.unit, type: r.type }) }, ["↓ Download"]),
-    el("a", { class: "btn btn-ghost", href: viewUrl, target: "_blank", rel: "noopener" }, ["Open in new tab"]),
-    saveBtn, shareBtn,
-  ]);
+  const actions = el("div", { class: "wrap-gap" }, [saveBtn]);
   const mine = author && author.id === me.id;
   if (mine || MedLink.ctx.role) {
     actions.appendChild(el("button", { class: "btn btn-ghost btn-danger", type: "button", onclick: async () => {
