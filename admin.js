@@ -213,7 +213,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
   const loaded = {};
   const TABS = [
     ["overview", "📊 Overview"], ["traffic", "🚦 Traffic"], ["activity", "⚡ Activity"], ["users", "👥 Users & roles"],
-    ["content", "📚 Content"], ["exams", "✅ Exam bank"], ["reports", "🚩 Reports"], ["communities", "🏘️ Communities"],
+    ["content", "📚 Content"], ["exams", "✅ Test yourself"], ["reports", "🚩 Reports"], ["communities", "🏘️ Communities"],
   ].concat(isAdmin ? [["images", "🖼️ Site images"]] : []);
   const RENDER = {
     overview: renderOverview, traffic: renderTraffic, activity: renderActivity, users: renderUsers,
@@ -404,7 +404,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
 
   function utmBuilder() {
     const base = new URL(".", location.href).href;
-    const page = el("select", {}, [["", "Landing page"], ["sign-up.html", "Sign-up page"], ["study.html", "Study library"], ["exams.html", "Exam bank"]].map(([v, l]) => el("option", { value: v }, [l])));
+    const page = el("select", {}, [["", "Landing page"], ["sign-up.html", "Sign-up page"], ["study.html", "Study library"], ["exams.html", "Test yourself"]].map(([v, l]) => el("option", { value: v }, [l])));
     const source = el("input", { type: "text", value: "whatsapp", list: "utmSources", placeholder: "whatsapp" });
     const medium = el("input", { type: "text", value: "social", placeholder: "social" });
     const campaign = el("input", { type: "text", value: "", placeholder: "e.g. uon-year1-launch" });
@@ -1313,7 +1313,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
           el("p", { class: "a-note" }, ["Format: “Q:” then options “A)” “B)”… Mark the right one with * (or add “Answer: B”). Optional “Explanation:”. Leave a blank line between questions."]),
         ])),
       ]),
-      card("Practice sets", "What students see in the Exam bank", setsBox),
+      card("Practice sets", "What students see in Test yourself", setsBox),
       el("div", { style: "height:16px" }),
       el("div", { class: "a-grid c11" }, [
         card("Past papers", "Link papers hosted on university sites or in the library", el("div", {}, [

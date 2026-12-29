@@ -8,47 +8,23 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
 <meta name="theme-color" content="#FFFFFF">
-<title>Exam Bank — MedLink KE</title>
+<title>Test yourself — MedLink KE</title>
 <script src="theme.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="styles.css">
-<style>
-.exam-papers-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,340px); gap:22px; align-items:start; }
-.exam-papers-upload { position:sticky; top:calc(var(--header-h) + 18px); }
-.paper-library-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin:4px 0 16px; }
-.paper-library-title { font-size:20px; margin:0 0 4px; }
-.paper-library-subtitle { color:var(--text-2); font-size:13px; margin:0; }
-.paper-card { min-width:0; overflow:hidden; padding:0; border:1px solid var(--border); border-radius:20px; background:var(--surface); box-shadow:var(--shadow-sm); transition:transform var(--ease),box-shadow var(--ease),border-color var(--ease); }
-.paper-card:hover { transform:translateY(-3px); box-shadow:var(--shadow-md); border-color:var(--border-strong); }
-.paper-preview { height:174px; position:relative; overflow:hidden; background:linear-gradient(145deg,var(--accent-soft),var(--surface-2)); border-bottom:1px solid var(--border); }
-.paper-preview iframe { position:absolute; inset:0; width:100%; height:230%; border:0; transform:scale(.78); transform-origin:top left; width:128%; pointer-events:none; background:white; }
-.paper-preview::after { content:""; position:absolute; inset:0; background:linear-gradient(180deg,transparent 52%,var(--surface) 100%); pointer-events:none; }
-.paper-preview-fallback { height:100%; display:grid; place-items:center; color:var(--accent); }
-.paper-doc-icon { width:68px; height:82px; display:grid; place-items:center; position:relative; border-radius:12px 12px 18px 12px; background:var(--surface); box-shadow:0 10px 26px rgba(26,86,240,.14); font-size:34px; }
-.paper-doc-icon::after { content:"PDF"; position:absolute; bottom:8px; right:-8px; background:var(--accent); color:white; border-radius:6px; padding:3px 6px; font-size:9px; font-weight:800; letter-spacing:.08em; }
-.paper-card-body { padding:14px 16px 16px; }
-.paper-card-topline { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
-.paper-chip { display:inline-flex; align-items:center; gap:5px; border-radius:999px; background:var(--accent-soft); color:var(--accent-on-soft); padding:5px 9px; font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
-.paper-card-title { margin:0 0 8px; font-size:15px; line-height:1.4; }
-.paper-card-meta { min-height:38px; color:var(--text-2); font-size:11.5px; line-height:1.6; }
-.paper-card-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--border); }
-.paper-card-footer .btn { padding:8px 12px; font-size:12px; }
-@media (max-width:900px) { .exam-papers-layout { grid-template-columns:1fr; } .exam-papers-upload { position:static; } }
-@media (max-width:560px) { .paper-preview { height:150px; } .paper-library-head { align-items:flex-start; flex-direction:column; } }
-</style>
+
 </head>
 <body>
 <main id="page" hidden>
 <div class="fade-in">
   <div class="page-head">
     <div>
-      <h1>Exam bank</h1>
-      <p>Access shared past papers and practice questions. Add a paper to help grow the collection.</p>
+      <h1>Test yourself</h1>
+      <p>Practise questions by subject or find past papers from online repositories.</p>
     </div>
     <div class="pill-tabs" id="tabs"></div>
   </div>
-  <section id="tab-papers" hidden></section>
   <section id="tab-practice" hidden></section>
   <section id="tab-online" hidden></section>
 </div>
@@ -59,7 +35,7 @@
 <script src="app.js"></script>
 <script>
 MedLink.run({ page: "exams" }, async ({ api, me, role }) => {
-  const TABS = [["papers", "Past papers"], ["practice", "Practice questions"], ["online", "Find papers online"]];
+  const TABS = [["practice", "Practice questions"], ["online", "Find papers online"]];
   const tabs = qs("#tabs");
   const show = key => {
     TABS.forEach(([k]) => { qs("#tab-" + k).hidden = k !== key; });
@@ -67,17 +43,15 @@ MedLink.run({ page: "exams" }, async ({ api, me, role }) => {
     history.replaceState(null, "", "#" + key);
   };
   TABS.forEach(([key, label]) => tabs.appendChild(el("button", { type: "button", "data-key": key, onclick: () => show(key) }, [label])));
-  show(TABS.some(t => "#" + t[0] === location.hash) ? location.hash.slice(1) : "papers");
-  const staffNote = role ? el("a", { class: "btn btn-primary btn-sm", href: "admin.html#exams" }, ["+ Add questions or papers"]) : null;
+  show(TABS.some(t => "#" + t[0] === location.hash) ? location.hash.slice(1) : "practice");
+  const staffNote = role ? el("a", { class: "btn btn-primary btn-sm", href: "admin.html#exams" }, ["+ Manage questions"]) : null;
 
   // ---------- practice sets ----------
   const practice = qs("#tab-practice");
   practice.appendChild(MedLink.loadingState());
-  const [sets, attempts, papers, sources, uploadedPaperResources] = await Promise.all([
-    api.examSets().catch(() => []), api.myAttempts().catch(() => []), api.examPapers().catch(() => []), api.examSources().catch(() => []),
-    api.resources({ type: "Past Paper", limit: 300 }).catch(() => []),
+  const [sets, attempts, sources] = await Promise.all([
+    api.examSets().catch(() => []), api.myAttempts().catch(() => []), api.examSources().catch(() => []),
   ]);
-  let uploadedPapers = uploadedPaperResources;
   const best = {};
   attempts.forEach(a => { const pct = a.score / a.total; if (!(a.set_id in best) || pct > best[a.set_id]) best[a.set_id] = pct; });
   const subjects = Array.from(new Set(sets.map(s => s.subject).filter(Boolean))).sort();
@@ -119,219 +93,11 @@ MedLink.run({ page: "exams" }, async ({ api, me, role }) => {
         el("a", { class: "btn btn-dark btn-block", href: "practice.html?id=starter" }, ["Start practising"]),
       ])]),
       el("p", { class: "muted", style: "font-size:13.5px;margin-top:18px" }, [role
-        ? "No question sets yet. Import hundreds of free, explained MCQs by subject from Admin → Exam bank."
+        ? "No question sets yet. Import hundreds of free, explained MCQs by subject from Admin → Test yourself."
         : "More question sets are on the way."]),
       ...(staffNote ? [staffNote] : []),
     );
   }
-
-  // ---------- past papers ----------
-  const papersBox = qs("#tab-papers");
-  const paperList = el("div");
-  const paperTitle = el("input", { id: "paper-upload-title", type: "text", maxlength: "140", minlength: "3", required: true, placeholder: "e.g. Anatomy II — End of Semester Exam", "aria-label": "Past paper title" });
-  const OTHER_UNIVERSITY = "__other";
-  const isCuratedUniversity = id => UNIVERSITIES.some(u => u.id === id);
-  let paperUniversityId = isCuratedUniversity(me.university_id) ? me.university_id
-    : (me.university_name ? "" : (UNIVERSITIES[0] && UNIVERSITIES[0].id) || "");
-  let otherUniversityName = paperUniversityId ? "" : (me.university_name || "");
-  const paperUniversity = el("select", { id: "paper-upload-university", required: true, "aria-label": "University or institution" });
-  const paperUniversityOther = el("input", { id: "paper-upload-university-other", type: "text", maxlength: "120", minlength: "3", placeholder: "Type your institution's full name", "aria-label": "Other university or institution" });
-  const paperUniversityOtherField = el("div", { class: "field", hidden: true }, [
-    el("label", { for: "paper-upload-university-other" }, ["Institution name *"]),
-    paperUniversityOther,
-  ]);
-  const paperUnit = el("input", { id: "paper-upload-unit", type: "text", maxlength: "120", minlength: "1", required: true, placeholder: "e.g. Human Anatomy", "aria-label": "Unit or subject" });
-  const paperCourse = el("select", { id: "paper-upload-course", required: true, "aria-label": "Course or programme" });
-  const paperLevel = el("input", { id: "paper-upload-level", type: "text", maxlength: "60", minlength: "1", required: true, placeholder: "e.g. Year 2, Clinical years, Level 300", "aria-label": "Relevant year or level" });
-  const paperFile = el("input", { id: "paper-upload-file", type: "file", accept: "application/pdf,.pdf", required: true, "aria-label": "PDF past paper" });
-
-  const courseChoicesForUniversity = universityId => {
-    if (!universityId) return COURSES;
-    const isKMTC = universityId === "kmtc";
-    return COURSES.filter(c => {
-      const belongs = universityOffersCourse(universityId, c.id);
-      return isKMTC ? (belongs || COURSE_CATEGORIES.KMTC.includes(c.id)) : belongs;
-    });
-  };
-  const renderPaperUniversity = () => {
-    paperUniversity.replaceChildren(
-      ...UNIVERSITIES.map(u => el("option", { value: u.id }, [`${u.name} (${u.abbreviation})`])),
-      el("option", { value: OTHER_UNIVERSITY }, ["My institution isn't listed…"]),
-    );
-    const isOther = !isCuratedUniversity(paperUniversityId);
-    paperUniversity.value = isOther ? OTHER_UNIVERSITY : paperUniversityId;
-    paperUniversityOtherField.hidden = !isOther;
-    paperUniversityOther.required = isOther;
-    paperUniversityOther.value = isOther ? otherUniversityName : "";
-  };
-  const renderPaperCourses = requestedCourseId => {
-    const universityId = isCuratedUniversity(paperUniversityId) ? paperUniversityId : "";
-    const courses = courseChoicesForUniversity(universityId);
-    const placeholder = el("option", { value: "", disabled: true }, ["Select your course or program…"]);
-    const selectedCourseId = courses.some(c => c.id === requestedCourseId) ? requestedCourseId : "";
-    if (universityId === "kmtc") {
-      const diploma = el("optgroup", { label: "——— DIPLOMA COURSES ———" });
-      const higherDiploma = el("optgroup", { label: "——— HIGHER DIPLOMA COURSES ———" });
-      const general = el("optgroup", { label: "——— GENERAL COURSES ———" });
-      courses.forEach(c => {
-        const option = el("option", { value: c.id }, [c.name]);
-        if (KMTC_DIPLOMA.includes(c.id)) diploma.appendChild(option);
-        else if (KMTC_HIGHER_DIPLOMA.includes(c.id)) higherDiploma.appendChild(option);
-        else general.appendChild(option);
-      });
-      paperCourse.replaceChildren(
-        placeholder,
-        ...(diploma.children.length ? [diploma] : []),
-        ...(higherDiploma.children.length ? [higherDiploma] : []),
-        ...(general.children.length ? [general] : []),
-      );
-    } else {
-      paperCourse.replaceChildren(placeholder, ...courses.map(c => el("option", { value: c.id }, [c.name])));
-    }
-    paperCourse.value = selectedCourseId;
-  };
-  renderPaperUniversity();
-  renderPaperCourses(me.course_id || "");
-  paperUniversity.addEventListener("change", () => {
-    if (paperUniversity.value === OTHER_UNIVERSITY) {
-      paperUniversityId = "";
-      otherUniversityName = paperUniversityOther.value;
-    } else {
-      paperUniversityId = paperUniversity.value;
-      otherUniversityName = "";
-    }
-    renderPaperUniversity();
-    renderPaperCourses("");
-    if (paperUniversity.value === OTHER_UNIVERSITY) paperUniversityOther.focus();
-  });
-  paperUniversityOther.addEventListener("input", () => {
-    otherUniversityName = paperUniversityOther.value.replace(/\s+/g, " ").trimStart().slice(0, 120);
-  });
-  const paperSubmit = el("button", { class: "btn btn-primary", type: "submit" }, ["Upload past paper"]);
-  const adminPaperLink = role ? el("a", { class: "btn btn-ghost btn-sm", href: "admin.html#exams" }, ["Admin tools"]) : null;
-  const paperUploadForm = el("form", { class: "card pad form-stack" }, [
-    el("div", { class: "section-heading", style: "margin-bottom:4px;flex-wrap:wrap" }, [
-      el("div", {}, [
-        el("h2", { style: "font-size:17px;margin:0 0 4px" }, ["Share a past paper"]),
-        el("p", { class: "muted", style: "font-size:13px;margin:0" }, ["Upload a PDF exam so other students can find it here."]),
-      ]),
-      adminPaperLink,
-    ]),
-    el("div", { class: "grid grid-fill-220" }, [
-      el("div", { class: "field" }, [el("label", { for: "paper-upload-title" }, ["Paper title *"]), paperTitle]),
-      el("div", { class: "field" }, [
-        el("label", { for: "paper-upload-university" }, ["University / institution *"]),
-        paperUniversity,
-        paperUniversityOtherField,
-      ]),
-      el("div", { class: "field" }, [el("label", { for: "paper-upload-unit" }, ["Unit *"]), paperUnit]),
-      el("div", { class: "field" }, [el("label", { for: "paper-upload-course" }, ["Course *"]), paperCourse]),
-      el("div", { class: "field" }, [el("label", { for: "paper-upload-level" }, ["Year / level *"]), paperLevel]),
-    ]),
-    el("div", { class: "field" }, [el("label", { for: "paper-upload-file" }, ["PDF file · up to 20 MB"]), paperFile]),
-    el("div", { class: "row-gap", style: "justify-content:flex-end" }, [paperSubmit]),
-  ]);
-  const renderPapers = () => {
-    const rows = [
-      ...papers.map(p => ({ ...p, uploaded: false })),
-      ...uploadedPapers.map(p => ({ ...p, uploaded: true, url: api.fileUrl(p.file_path) })),
-    ].sort((a, b) => +new Date(b.created_at || 0) - +new Date(a.created_at || 0));
-    const heading = el("div", { class: "paper-library-head" }, [
-      el("div", {}, [
-        el("h2", { class: "disp paper-library-title" }, ["Past papers"]),
-        el("p", { class: "paper-library-subtitle" }, ["Browse and preview papers shared by students."]),
-      ]),
-      el("span", { class: "faint", style: "font-size:12.5px" }, [rows.length + (rows.length === 1 ? " paper" : " papers")]),
-    ]);
-    if (!rows.length) {
-      paperList.replaceChildren(heading, el("div", { class: "card pad" }, [
-        MedLink.emptyState("No past papers have been shared yet. Upload one from the panel to add it here."),
-      ]));
-      return;
-    }
-    const cards = rows.map(p => {
-      const url = p.url || p.file_url || p.pdf_url || p.document_url
-        || (p.file_path ? api.fileUrl(p.file_path) : "");
-      const meta = p.uploaded
-        ? [p.institution, p.course, p.unit, p.academic_level, p.author_id === me.id ? "Your upload" : "Student upload"].filter(Boolean).join(" · ")
-        : [p.institution, p.course, p.unit, p.year].filter(Boolean).join(" · ") || "Past paper";
-      const preview = url
-        ? el("iframe", { src: url + "#toolbar=0&navpanes=0&scrollbar=0&view=FitH", title: "Document preview: " + p.title, loading: "lazy", tabindex: "-1" })
-        : el("div", { class: "paper-preview-fallback", "aria-hidden": "true" }, [
-            el("span", { class: "paper-doc-icon" }, ["📄"]),
-          ]);
-      return el("article", { class: "card paper-card" }, [
-        el("div", { class: "paper-preview" }, [
-          preview,
-          el("span", { class: "paper-chip", style: "position:absolute;top:12px;left:12px;z-index:2" }, ["▤ PDF"]),
-        ]),
-        el("div", { class: "paper-card-body" }, [
-          el("div", { class: "paper-card-topline" }, [
-            el("span", { class: "paper-chip" }, [p.unit || "Past paper"]),
-            el("span", { class: "faint", style: "font-size:11px" }, [p.academic_level || p.year || ""]),
-          ]),
-          el("h3", { class: "paper-card-title" }, [p.title]),
-          el("div", { class: "paper-card-meta" }, [meta]),
-          el("div", { class: "paper-card-footer" }, [
-            el("span", { class: "faint", style: "font-size:11px" }, [p.uploaded ? "Student upload" : "Exam bank"]),
-            url ? el("a", { class: "btn btn-primary btn-sm", href: url, target: "_blank", rel: "noopener", onclick: () => MedLink.track("paper_open", { id: p.id, title: p.title }) }, ["Open paper ↗"])
-              : el("span", { class: "faint", style: "font-size:11px" }, ["Preview unavailable"]),
-          ]),
-        ]),
-      ]);
-    });
-    paperList.replaceChildren(heading, el("div", { class: "grid grid-fill-260" }, cards));
-  };
-  paperUploadForm.addEventListener("submit", async event => {
-    event.preventDefault();
-    const institutionName = paperUniversity.value === OTHER_UNIVERSITY
-      ? paperUniversityOther.value.trim()
-      : (UNIVERSITIES.find(u => u.id === paperUniversity.value) || {}).name || "";
-    const selectedCourse = COURSES.find(c => c.id === paperCourse.value);
-    if (!institutionName || !paperUnit.value.trim() || !selectedCourse || !paperLevel.value.trim()) {
-      MedLink.toast("Choose the university and course, and enter the unit and relevant year or level.", "error");
-      return;
-    }
-    const file = paperFile.files && paperFile.files[0];
-    if (!file || (!/^application\/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name))) {
-      MedLink.toast("Choose a PDF past paper to upload.", "error");
-      return;
-    }
-    if (file.size > 20 * 1024 * 1024) {
-      MedLink.toast("The PDF must be 20 MB or smaller.", "error");
-      return;
-    }
-    paperSubmit.disabled = true;
-    try {
-      await api.uploadResource({
-        title: paperTitle.value.trim(),
-        institution: institutionName,
-        unit: paperUnit.value.trim(),
-        course: selectedCourse.name,
-        academic_level: paperLevel.value.trim(),
-        type: "Past Paper",
-        description: "Shared from the Exam Bank.",
-        file,
-      });
-      paperUploadForm.reset();
-          MedLink.toast("Past paper uploaded.", "success");
-      try {
-        uploadedPapers = await api.resources({ type: "Past Paper", limit: 300 });
-        renderPapers();
-      } catch (refreshError) {
-        MedLink.reportError(refreshError);
-      }
-    } catch (err) {
-      MedLink.reportError(err);
-    } finally {
-      paperSubmit.disabled = false;
-    }
-  });
-  papersBox.replaceChildren(el("div", { class: "exam-papers-layout" }, [
-    el("section", { "aria-label": "Shared past papers" }, [paperList]),
-    el("aside", { class: "exam-papers-upload", "aria-label": "Upload a past paper" }, [paperUploadForm]),
-  ]));
-  renderPapers();
 
   // ---------- find papers online ----------
   const online = qs("#tab-online");
@@ -352,7 +118,7 @@ MedLink.run({ page: "exams" }, async ({ api, me, role }) => {
         el("a", { class: "btn btn-ghost btn-sm", href: src.home_url, target: "_blank", rel: "noopener" }, ["Visit"]),
       ]))),
       el("p", { class: "faint", style: "font-size:12.5px;line-height:1.5;margin:14px 0 0" }, [
-        "These are university repositories and past-paper sites run by others — each university decides what's public, and some papers need your student login. Download a paper you can share? Upload the PDF in the Past papers tab.",
+        "These repositories are run by other institutions and sites. Availability varies, and some papers require a student login.",
       ]),
     ]),
   );
