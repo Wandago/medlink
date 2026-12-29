@@ -412,11 +412,11 @@ revoke update on public.messages from authenticated, anon;
 grant update (read_at) on public.messages to authenticated;
 
 -- ---------------------------------------------------------
--- STORAGE — "resources" bucket (public read, owner-only write)
+-- STORAGE — "resources" bucket (private, owner-only uploads)
 -- ---------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
-  'resources', 'resources', true, 20971520,  -- 20 MB
+  'resources', 'resources', false, 20971520,  -- 20 MB
   array[
     'application/pdf',
     'image/png', 'image/jpeg', 'image/webp',
@@ -436,20 +436,20 @@ drop policy if exists "resources bucket: upload into own folder" on storage.obje
 create policy "resources bucket: upload into own folder" on storage.objects
   for insert to authenticated
   with check (bucket_id = 'resources' and (storage.foldername(name))[1] = public.requesting_user_id());
--- Storage only deletes files the user can also "see", so owners and staff get a select rule.
+-- Original files are only read by the server viewer using its service key.
+-- Browser sessions cannot read, sign or download objects in this bucket.
 drop policy if exists "resources bucket: owners and staff see files" on storage.objects;
-create policy "resources bucket: owners and staff see files" on storage.objects
-  for select to authenticated
-  using (bucket_id = 'resources'
-         and ((storage.foldername(name))[1] = public.requesting_user_id() or public.is_staff()));
-drop policy if exists "resources bucket: delete own files" on storage.objects;
-create policy "resources bucket: delete own files" on storage.objects
-  for delete to authenticated
-  using (bucket_id = 'resources' and (storage.foldername(name))[1] = public.requesting_user_id());
-drop policy if exists "resources bucket: staff delete" on storage.objects;
-create policy "resources bucket: staff delete" on storage.objects
-  for delete to authenticated
-  using (bucket_id = 'resources' and public.is_staff());
+drop policy if exists "resources originals: no client reads" on storage.objects;
+create policy "resources originals: no client reads" on storage.objects as restrictive
+  for select to anon, authenticated using (bucket_id <> 'resources');
+drop policy if exists "resources originals: no client deletes" on storage.objects;
+create policy "resources originals: no client deletes" on storage.objects as restrictive
+  for delete to anon, authenticated using (bucket_id <> 'resources');
+drop policy if exists "resources originals: no client updates" on storage.objects;
+create policy "resources originals: no client updates" on storage.objects as restrictive
+  for update to anon, authenticated using (bucket_id <> 'resources') with check (bucket_id <> 'resources');
+
+
 
 -- =========================================================
 -- SITE IMAGES — every photo on the site can be swapped from
