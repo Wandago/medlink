@@ -1159,7 +1159,7 @@
     var menu = [
       ["dashboard", "dashboard.html", "Home"],
       ["study", "study.html", "Study library"],
-      ["exams", "exams.html", "Exam bank"],
+      ["exams", "exams.html", "Test yourself"],
       ["planner", "planner.html", "Study planner"],
       ["communities", "communities.html", "Communities"],
       ["groups", "groups.html", "Study groups"],
@@ -1176,7 +1176,7 @@
     var bottom = [
       ["dashboard", "dashboard.html", "Home"],
       ["study", "study.html", "Study"],
-      ["exams", "exams.html", "Exams"],
+      ["exams", "exams.html", "Test yourself"],
       ["messages", "messages.html", "Messages"],
     ];
     var primaryMobilePages = new Set(bottom.map(function (item) { return item[0]; }));
