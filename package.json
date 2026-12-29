@@ -1,0 +1,19 @@
+{
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "@clerk/backend": "^2.0.0",
+    "@napi-rs/canvas": "^0.1.80",
+    "pdfjs-dist": "4.10.38",
+    "sharp": "^0.33.5",
+    "fflate": "^0.8.2",
+    "word-extractor": "^1.0.4",
+    "cfb": "^1.2.2"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}
