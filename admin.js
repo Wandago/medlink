@@ -1262,7 +1262,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
       try {
         const rows = await api.examPapers();
         papersBox.replaceChildren(table([
-          { label: "Paper", render: r => el("a", { href: r.url, target: "_blank", rel: "noopener", style: "font-weight:700" }, [r.title]) },
+          { label: "Paper", render: r => el("span", { style: "font-weight:700" }, [r.title]) },
           { label: "Details", render: r => el("span", { class: "muted-cell" }, [[r.unit, uniAbbr(r.university_id), r.year].filter(Boolean).join(" · ") || "—"]) },
           { label: "Added", cls: "nowrap", render: r => timeAgo(r.created_at) },
           { label: "", render: r => el("div", { class: "a-actions" }, [el("button", { type: "button", class: "a-btn danger", onclick: () => confirmDo(`Remove “${r.title}”?`, async () => { await A.deletePaper(r.id); loadPapers(); }) }, ["Remove"])]) },
@@ -1360,6 +1360,17 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
   // ------------------------------------------------------------------
   const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
   const MAX_IMAGE = 8 * 1024 * 1024;
+  function privateImage(name, alt) {
+    const img = el("img", { alt, loading: "lazy", draggable: "false" });
+    api.admin.mediaPreview(name).then(blob => {
+      if (!img.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      img.onload = () => URL.revokeObjectURL(url);
+      img.onerror = () => URL.revokeObjectURL(url);
+      img.src = url;
+    }).catch(() => {});
+    return img;
+  }
   function checkImage(file) {
     if (!IMAGE_TYPES.includes(file.type)) throw new Error(`${file.name}: use a PNG, JPG, WebP or GIF image.`);
     if (file.size > MAX_IMAGE) throw new Error(`${file.name} is larger than 8 MB.`);
@@ -1373,7 +1384,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
       const grid = el("div", { class: "media-pick" }, [MedLink.loadingState()]);
       const file = el("input", { type: "file", accept: IMAGE_TYPES.join(","), hidden: true });
       const drop = el("div", { class: "dropzone" }, ["Drop an image here or ", el("button", { type: "button", class: "a-btn primary", onclick: () => file.click() }, ["Upload from device"]), el("div", { class: "field-hint" }, ["PNG, JPG, WebP or GIF · up to 8 MB · wide photos work best"])]);
-      const url = el("input", { type: "url", placeholder: "…or paste an image link (https://)", style: "flex:1;min-width:0;font:inherit;font-size:13px;padding:9px 14px;border-radius:999px;border:1px solid var(--border-strong);background:var(--input-bg);color:var(--text)" });
+
       const upload = async f => {
         try { checkImage(f); drop.classList.add("over"); const r = await A.uploadMedia(f); toast("Uploaded.", "success"); finish(r.url); }
         catch (e) { drop.classList.remove("over"); fail(e); }
@@ -1386,17 +1397,14 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
         drop, file,
         el("div", { class: "img-group-title", style: "margin-top:16px" }, ["Or pick from your library"]),
         grid,
-        el("div", { class: "utm-out" }, [url, el("button", { type: "button", class: "a-btn", onclick: () => {
-          if (!/^https:\/\/\S+$/.test(url.value.trim())) return toast("Paste a link starting with https://", "error");
-          finish(url.value.trim());
-        } }, ["Use link"])]),
+
       ]);
       close = MedLink.modal(title || "Choose an image", body, { wide: true });
       // Resolve null if the modal is closed any other way.
       const watcher = new MutationObserver(() => { if (!document.body.contains(body)) { watcher.disconnect(); finish(null); } });
       watcher.observe(document.body, { childList: true });
       A.media().then(items => {
-        grid.replaceChildren(...(items.length ? items.map(m => el("button", { type: "button", title: m.name, onclick: () => finish(m.url) }, [el("img", { src: m.url, alt: m.name, loading: "lazy" })]))
+        grid.replaceChildren(...(items.length ? items.map(m => el("button", { type: "button", title: m.name, onclick: () => finish(m.url) }, [privateImage(m.name, m.name)]))
           : [el("div", { class: "faint", style: "font-size:13px;grid-column:1/-1" }, ["Your library is empty — upload the first image above."])]));
       }).catch(e => { grid.replaceChildren(el("div", { class: "faint", style: "font-size:13px;grid-column:1/-1" }, [MedLink.errorMessage(e)])); });
     });
@@ -1422,7 +1430,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
           const c = custom[s.slot];
           const url = c ? c.url : s.src;
           return el("div", { class: "img-card" }, [
-            el("div", { class: "img-prev", style: "background-image:" + MedLink.cssUrl(url) }, [el("span", { class: "badge " + (c ? "admin" : "student") }, [c ? "Custom" : "Default"])]),
+            el("div", { class: "img-prev", style: "background-image:" + MedLink.cssUrl(MedLink.privateMediaUrl(url)) }, [el("span", { class: "badge " + (c ? "admin" : "student") }, [c ? "Custom" : "Default"])]),
             el("div", { class: "img-body" }, [
               el("div", { class: "img-title" }, [s.label]),
               el("div", { class: "img-sub" }, [c ? "Changed " + timeAgo(c.updated_at) : "Built-in photo"]),
@@ -1433,7 +1441,7 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
                   try { await A.setSiteImage(s.slot, next, s.alt); toast("Image updated across the site.", "success"); await refresh(); } catch (e) { fail(e); }
                 } }, ["Replace"]),
                 c ? el("button", { type: "button", class: "a-btn", onclick: () => confirmDo(`Go back to the built-in photo for “${s.label}”?`, async () => { await A.resetSiteImage(s.slot); toast("Reset to default."); await refresh(); }) }, ["Reset"]) : null,
-                el("a", { class: "a-btn", href: url, target: "_blank", rel: "noopener" }, ["View"]),
+
               ]),
             ]),
           ]);
@@ -1448,12 +1456,12 @@ MedLink.run({ page: "admin", staff: true }, async ({ api, me, role }) => {
       mediaBox.replaceChildren(...(items.length ? items.map(m => {
         const uses = usedBy(m.url);
         return el("div", { class: "img-card" }, [
-          el("div", { class: "img-prev", style: "background-image:" + MedLink.cssUrl(m.url) }, [uses.length ? el("span", { class: "badge ok" }, ["In use"]) : null]),
+          el("div", { class: "img-prev" }, [privateImage(m.name, m.name), uses.length ? el("span", { class: "badge ok" }, ["In use"]) : null]),
           el("div", { class: "img-body" }, [
             el("div", { class: "img-sub" }, [m.name]),
             el("div", { class: "img-sub" }, [[formatBytes(m.size), m.created_at ? timeAgo(m.created_at) : ""].filter(Boolean).join(" · ") + (uses.length ? " · " + uses.join(", ") : "")]),
             el("div", { class: "a-actions" }, [
-              el("button", { type: "button", class: "a-btn", onclick: async () => { try { await navigator.clipboard.writeText(m.url); toast("Link copied.", "success"); } catch (e) { prompt("Copy this link:", m.url); } } }, ["Copy link"]),
+
               el("button", { type: "button", class: "a-btn danger", onclick: () => confirmDo(
                 uses.length ? `This image is used for: ${uses.join(", ")}.\nDelete it anyway? Those places will show a broken image until you replace or reset them.` : `Delete ${m.name}?`,
                 async () => { await A.deleteMedia(m.name); toast("Image deleted."); await refresh(); }) }, ["Delete"]),
