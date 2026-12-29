@@ -435,7 +435,7 @@ on conflict (id) do update set
 drop policy if exists "resources bucket: upload into own folder" on storage.objects;
 create policy "resources bucket: upload into own folder" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'resources' and (storage.foldername(name))[1] = public.requesting_user_id());
+  with check (bucket_id = 'resources' and (storage.foldername(name))[1] = public.requesting_user_id() and public.is_active_user());
 -- Original files are only read by the server viewer using its service key.
 -- Browser sessions cannot read, sign or download objects in this bucket.
 drop policy if exists "resources bucket: owners and staff see files" on storage.objects;
@@ -454,7 +454,7 @@ create policy "resources originals: no client updates" on storage.objects as res
 -- =========================================================
 -- SITE IMAGES — every photo on the site can be swapped from
 -- the admin page. Rows override the defaults shipped in /img.
--- Uploaded files live in the public "site-media" bucket.
+-- Uploaded files live in the private "site-media" bucket and are rendered by the app.
 -- =========================================================
 create table if not exists public.site_images (
   slot       text primary key check (slot ~ '^[a-z0-9_-]{2,60}$'),
@@ -473,7 +473,7 @@ create policy "site_images: admins write" on public.site_images
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('site-media', 'site-media', true, 8388608,  -- 8 MB
+values ('site-media', 'site-media', false, 8388608,  -- 8 MB
         array['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 on conflict (id) do update set
   public = excluded.public,
@@ -481,17 +481,20 @@ on conflict (id) do update set
   allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "site-media: admins list" on storage.objects;
-create policy "site-media: admins list" on storage.objects
-  for select to authenticated using (bucket_id = 'site-media' and public.is_admin());
+drop policy if exists "site-media originals: no client reads" on storage.objects;
+create policy "site-media originals: no client reads" on storage.objects as restrictive
+  for select to anon, authenticated using (bucket_id <> 'site-media');
 drop policy if exists "site-media: admins upload" on storage.objects;
 create policy "site-media: admins upload" on storage.objects
   for insert to authenticated with check (bucket_id = 'site-media' and public.is_admin());
 drop policy if exists "site-media: admins replace" on storage.objects;
-create policy "site-media: admins replace" on storage.objects
-  for update to authenticated using (bucket_id = 'site-media' and public.is_admin());
 drop policy if exists "site-media: admins delete" on storage.objects;
-create policy "site-media: admins delete" on storage.objects
-  for delete to authenticated using (bucket_id = 'site-media' and public.is_admin());
+drop policy if exists "site-media originals: no client updates" on storage.objects;
+create policy "site-media originals: no client updates" on storage.objects as restrictive
+  for update to anon, authenticated using (bucket_id <> 'site-media') with check (bucket_id <> 'site-media');
+drop policy if exists "site-media originals: no client deletes" on storage.objects;
+create policy "site-media originals: no client deletes" on storage.objects as restrictive
+  for delete to anon, authenticated using (bucket_id <> 'site-media');
 
 -- =========================================================
 -- ANALYTICS EVENTS — page views, clicks, actions, traffic
@@ -1864,3 +1867,18 @@ grant execute on function public.admin_users(text, text, integer, integer) to au
 -- Make the API see new tables and columns straight away
 -- (fixes "Could not find the table … in the schema cache").
 notify pgrst, 'reload schema';
+
+
+-- Personal chat images and timetables stay in private storage.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('private-images', 'private-images', false, 8388608, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists "private images: own uploads" on storage.objects;
+create policy "private images: own uploads" on storage.objects for insert to authenticated
+  with check (bucket_id = 'private-images' and (storage.foldername(name))[1] = public.requesting_user_id() and public.is_active_user());
+drop policy if exists "private images: no client reads" on storage.objects;
+create policy "private images: no client reads" on storage.objects as restrictive for select to anon, authenticated using (bucket_id <> 'private-images');
+drop policy if exists "private images: no client updates" on storage.objects;
+create policy "private images: no client updates" on storage.objects as restrictive for update to anon, authenticated using (bucket_id <> 'private-images') with check (bucket_id <> 'private-images');
+drop policy if exists "private images: no client deletes" on storage.objects;
+create policy "private images: no client deletes" on storage.objects as restrictive for delete to anon, authenticated using (bucket_id <> 'private-images');
