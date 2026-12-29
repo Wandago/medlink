@@ -207,6 +207,47 @@
 @media(prefers-reduced-motion:reduce) {
   .chat-container *, .chat-container *::before, .chat-container *::after { transition:none!important; animation:none!important; }
 }
+
+/* Chat actions */
+.chat-container .chat-menu-wrapper { position:relative; display:flex; flex:0 0 auto; }
+.chat-container .chat-attach-btn {
+  display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:0;
+  border:1px solid color-mix(in srgb,var(--accent) 18%,var(--border))!important;
+  border-radius:15px; color:var(--accent)!important;
+  background:linear-gradient(145deg,var(--surface),var(--accent-soft))!important;
+  box-shadow:0 2px 7px color-mix(in srgb,var(--text) 6%,transparent);
+  transition:background-color .22s var(--chat-ease),border-color .22s var(--chat-ease),box-shadow .22s var(--chat-ease);
+}
+.chat-container .chat-attach-btn svg { display:block; width:21px; height:21px; }
+.chat-container .chat-attach-btn:hover,
+.chat-container .chat-attach-btn[aria-expanded="true"] {
+  background:var(--accent-soft)!important;
+  border-color:color-mix(in srgb,var(--accent) 40%,var(--border))!important;
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent);
+}
+.chat-container .chat-menu-dropdown:not([hidden]) {
+  flex-direction:column; min-width:210px; padding:7px; gap:4px; border-radius:18px;
+  background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--accent-soft) 35%,var(--surface)));
+  border:1px solid color-mix(in srgb,var(--accent) 14%,var(--border));
+  box-shadow:0 14px 36px color-mix(in srgb,var(--text) 15%,transparent),0 2px 7px color-mix(in srgb,var(--text) 5%,transparent);
+  transform-origin:bottom left; animation:chatActionsIn .18s var(--chat-ease) both;
+}
+.chat-container .chat-menu-dropdown button {
+  display:flex; align-items:center; gap:10px; width:100%; padding:7px 9px; border:0;
+  background:transparent; text-align:left; font-size:13px; font-weight:650;
+  transition:background-color .18s var(--chat-ease),color .18s var(--chat-ease);
+}
+.chat-container .chat-menu-dropdown button:hover,
+.chat-container .chat-menu-dropdown button:focus-visible { background:var(--accent-soft); color:var(--accent-strong); }
+.chat-action-icon {
+  display:grid; place-items:center; width:30px; height:30px; flex:0 0 30px; border-radius:10px;
+  background:color-mix(in srgb,var(--accent-soft) 80%,var(--surface)); color:var(--accent);
+}
+.chat-action-icon svg { width:17px; height:17px; }
+@keyframes chatActionsIn { from { opacity:0; transform:translateY(4px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
+@media(prefers-reduced-motion:reduce) {
+  .chat-container .chat-menu-dropdown:not([hidden]) { animation:none; }
+}
 </style>
 </head>
 <body>
@@ -585,22 +626,28 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
       reader.readAsDataURL(file);
     });
 
-    const menuDropdown = el("div", { class: "chat-menu-dropdown", role: "menu", hidden: true }, [
+    const menuDropdown = el("div", { class: "chat-menu-dropdown", role: "menu", "aria-label": "Chat actions", hidden: true }, [
       el("button", {
         type: "button",
         role: "menuitem",
         onclick: () => { menuDropdown.hidden = true; plusBtn.setAttribute("aria-expanded", "false"); imagePicker.click(); }
-      }, ["▧  Share image"]),
+      }, [
+        el("span", { class: "chat-action-icon", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 16-5-5-7 9"/></svg>' }),
+        el("span", {}, ["Share image"])
+      ]),
       el("button", {
         type: "button",
         role: "menuitem",
         onclick: () => { menuDropdown.hidden = true; plusBtn.setAttribute("aria-expanded", "false"); openPollModal(g); }
-      }, ["▤  Create poll"]),
+      }, [
+        el("span", { class: "chat-action-icon", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 15v-4m4 4V7m4 8v-6"/></svg>' }),
+        el("span", {}, ["Create poll"])
+      ]),
     ]);
 
     const plusBtn = el("button", {
       type: "button",
-      class: "btn btn-primary chat-attach-btn",
+      class: "btn chat-attach-btn",
       "aria-haspopup": "menu",
       "aria-expanded": "false",
       "aria-label": "Open chat attachments and poll menu",
@@ -612,8 +659,15 @@ MedLink.run({ page: "groups" }, async ({ api, me }) => {
         menuDropdown.hidden = !isOpen;
         plusBtn.setAttribute("aria-expanded", String(isOpen));
       }
-    }, ["⋮"]);
+    }, [el("span", { html: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>' })]);
     const menuWrap = el("div", { class: "chat-menu-wrapper" }, [plusBtn, menuDropdown, imagePicker]);
+    menuWrap.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !menuDropdown.hidden) {
+        menuDropdown.hidden = true;
+        plusBtn.setAttribute("aria-expanded", "false");
+        plusBtn.focus();
+      }
+    });
 
     const chatForm = el("form", {
       class: "chat-input-area",
