@@ -589,6 +589,24 @@
   var BUCKET = "resources";
   var MEDIA_BUCKET = "site-media";
 
+  async function resourceRequest(id, options) {
+    options = options || {};
+    var token = ctx.clerk && ctx.clerk.session ? await ctx.clerk.session.getToken() : null;
+    if (!token) throw new Error("Please sign in to view this resource.");
+    var url = "/api/resource-view" + (id ? "?id=" + encodeURIComponent(id) : "");
+    if (options.page) url += "&page=" + encodeURIComponent(options.page);
+    var headers = { Authorization: "Bearer " + token };
+    if (options.cleanup) headers["Content-Type"] = "application/json";
+    var res = await fetch(url, { method: options.method || "GET", headers: headers, body: options.cleanup ? JSON.stringify({ path: options.cleanup }) : undefined, cache: "no-store" });
+    if (!res.ok) {
+      var detail = await res.json().catch(function () { return {}; });
+      throw new Error(detail.error || "This resource could not be opened.");
+    }
+    if (options.method === "DELETE") return;
+    if ((res.headers.get("content-type") || "").includes("application/json")) return res.json();
+    return { kind: "image", blob: await res.blob(), pages: Number(res.headers.get("x-page-count")) || 1 };
+  }
+
   function sb() { return ctx.sb; }
   function myId() { return ctx.clerk && ctx.clerk.user ? ctx.clerk.user.id : null; }
 
@@ -679,6 +697,7 @@
       return must(await sb().from("resources").select(RES_SELECT).eq("id", id).maybeSingle());
     },
     uploadResource: async function (f) {
+      if (!/\.(pdf|doc|docx|ppt|pptx|png|jpe?g|webp|txt)$/i.test(f.file.name)) throw new Error("Choose a PDF, Word, PowerPoint, image or text file for the protected reader.");
       var safeName = f.file.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "file";
       var path = myId() + "/" + crypto.randomUUID() + "-" + safeName;
       must(await sb().storage.from(BUCKET).upload(path, f.file, { contentType: f.file.type || "application/octet-stream", upsert: false }));
@@ -691,19 +710,18 @@
       });
       var res = await sb().from("resources").insert(resourceRow).select("id").single();
       if (res.error) {
-        await sb().storage.from(BUCKET).remove([path]);
+        await resourceRequest(null, { cleanup: path, method: "POST" }).catch(function () {});
         throw res.error;
       }
       track("resource_upload", { id: res.data.id, unit: f.unit, type: f.type, size: f.file.size });
       return res.data;
     },
     deleteResource: async function (r) {
-      must(await sb().from("resources").delete().eq("id", r.id));
-      await sb().storage.from(BUCKET).remove([r.file_path]);
+      await resourceRequest(r.id, { method: "DELETE" });
       track("resource_delete", { id: r.id, title: r.title });
     },
-    fileUrl: function (path, download) {
-      return sb().storage.from(BUCKET).getPublicUrl(path, download ? { download: true } : undefined).data.publicUrl;
+    resourcePreview: function (id, page) {
+      return resourceRequest(id, { page: page || 1 });
     },
     savedIds: async function () {
       var rows = must(await sb().from("saved_resources").select("resource_id").eq("user_id", myId()));
@@ -1266,7 +1284,7 @@
     if (ctx.suspension) {
       page.prepend(el("div", { class: "suspended-banner", role: "alert" }, [
         el("strong", {}, ["Your account is suspended. "]),
-        "You can still read and download, but posting, uploading, commenting and messaging are turned off.",
+        "You can still read, but posting, uploading, commenting and messaging are turned off.",
         ctx.suspension.reason ? el("span", { class: "suspended-reason" }, [" Reason: " + ctx.suspension.reason]) : null,
       ]));
     }
@@ -1300,12 +1318,25 @@
     var author = r.author;
     var ts = typeStyle(r.type);
     var ext = fileExt(r.file_name);
-    var previewUrl = r.file_path ? api.fileUrl(r.file_path) : "";
     var preview = "";
-    if (previewUrl && ext === "PDF") {
-      preview = el("iframe", { class: "rc-document-preview", src: previewUrl + "#toolbar=0&navpanes=0&scrollbar=0&view=FitH", title: "Preview of " + r.title, loading: "lazy", tabindex: "-1" });
-    } else if (previewUrl && /^(PNG|JPG|JPEG|WEBP|GIF)$/.test(ext)) {
-      preview = el("img", { class: "rc-image-preview", src: previewUrl, alt: "Preview of " + r.title, loading: "lazy" });
+    if (r.id && /^(PDF|PNG|JPG|JPEG|WEBP|DOC|DOCX|PPT|PPTX|TXT)$/.test(ext)) {
+      var thumb = el("img", { class: "rc-image-preview", alt: "", loading: "lazy", draggable: "false", oncontextmenu: function (e) { e.preventDefault(); } });
+      var loadThumb = function () {
+        api.resourcePreview(r.id, 1).then(function (data) {
+          if (data.kind !== "image" || !thumb.isConnected) return;
+          var url = URL.createObjectURL(data.blob);
+          thumb.onload = function () { URL.revokeObjectURL(url); };
+          thumb.onerror = function () { URL.revokeObjectURL(url); };
+          thumb.src = url;
+        }).catch(function () { thumb.remove(); });
+      };
+      if ("IntersectionObserver" in window) {
+        var observer = new IntersectionObserver(function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) { observer.disconnect(); loadThumb(); }
+        });
+        observer.observe(thumb);
+      } else setTimeout(loadThumb, 0);
+      preview = el("span", { class: "rc-image-preview-wrap" }, [thumb]);
     }
     return el("a", { class: "card resource-card", href: "resource.html?id=" + encodeURIComponent(r.id), style: "--tc:" + ts.color + ";--tc-soft:" + ts.soft }, [
       el("div", { class: "rc-cover", "aria-hidden": "true" }, [
