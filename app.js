@@ -747,7 +747,7 @@
       if (!/\.(pdf|doc|docx|ppt|pptx|png|jpe?g|webp|txt)$/i.test(f.file.name)) throw new Error("Choose a PDF, Word, PowerPoint, image or text file for the protected reader.");
       var safeName = f.file.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "file";
       var path = myId() + "/" + crypto.randomUUID() + "-" + safeName;
-      must(await sb().storage.from(BUCKET).upload(path, f.file, { contentType: f.file.type || "application/octet-stream", upsert: false }));
+      must(await sb().storage.from(BUCKET).upload(path, f.file, { contentType: f.file.type || ({pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",ppt:"application/vnd.ms-powerpoint",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",txt:"text/plain"}[f.file.name.split(".").pop().toLowerCase()]), upsert: false }));
       var resourceRow = {
         author_id: myId(), title: f.title, unit: f.unit, type: f.type, description: f.description || "",
         file_path: path, file_name: f.file.name.slice(0, 200), file_type: f.file.type || "", file_size: f.file.size,
