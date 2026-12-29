@@ -149,12 +149,77 @@ export default async function handler(req, res) {
   try {
     if (!["GET", "POST", "DELETE"].includes(req.method)) return send(res, 405, { error: "Method not allowed." });
     const cfg = settings();
+    if (Object.prototype.hasOwnProperty.call(req.query, "publishedMedia")) {
+      const name = String(req.query.publishedMedia || "");
+      if (req.method !== "GET" || !/^[a-zA-Z0-9._-]{1,200}$/.test(name) || name.includes("..")) fail(400, "Invalid image.");
+      const publicUrl = "/api/resource-view?publishedMedia=" + encodeURIComponent(name);
+      const oldUrl = cfg.url + "/storage/v1/object/public/site-media/" + encodeURIComponent(name);
+      const slots = await db(cfg, "site_images", { or: "(url.like.*" + publicUrl + ",url.eq." + oldUrl + ")", select: "slot", limit: "1" });
+      const covers = await db(cfg, "communities", { or: "(image_url.like.*" + publicUrl + ",image_url.eq." + oldUrl + ")", select: "id", limit: "1" });
+      if (!slots.length && !covers.length) {
+        const token = /^Bearer (.+)$/i.exec(req.headers.authorization || "")?.[1];
+        let claims;
+        try { claims = token && await verifyToken(token, { secretKey: cfg.clerk }); } catch {}
+        const roles = claims?.sub ? await db(cfg, "user_roles", { user_id: "eq." + claims.sub, select: "role", limit: "1" }) : [];
+        if (!["admin", "super_admin"].includes(roles[0]?.role)) fail(403, "Image unavailable.");
+      }
+      const file = await fetch(cfg.url + "/storage/v1/object/authenticated/site-media/" + encodeURIComponent(name), { headers: serviceHeaders(cfg) });
+      if (!file.ok) fail(404, "Image not found.");
+      const output = await sharp(await readLimited(file), { limitInputPixels: 40000000 }).rotate().resize({ width: 1800, height: 1800, fit: "inside", withoutEnlargement: true }).webp().toBuffer();
+      res.statusCode = 200; res.setHeader("Content-Type", "image/webp"); return res.end(output);
+    }
     const token = /^Bearer (.+)$/i.exec(req.headers.authorization || "")?.[1];
     if (!token) fail(401, "Sign in to view resources.");
     let claims;
     try { claims = await verifyToken(token, { secretKey: cfg.clerk, ...(process.env.CLERK_AUTHORIZED_PARTIES ? { authorizedParties: process.env.CLERK_AUTHORIZED_PARTIES.split(",").map(s => s.trim()).filter(Boolean) } : {}) }); } catch { fail(401, "Your session has expired."); }
     const user = claims?.sub;
     if (!user || !(await db(cfg, "profiles", { id: "eq." + user, select: "id", limit: "1" })).length) fail(403, "A student profile is required.");
+    if (Object.prototype.hasOwnProperty.call(req.query, "attachment")) {
+      const path = String(req.query.attachment || "");
+      if (!/^[A-Za-z0-9_-]+\/[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(path) || path.split("/")[0] !== user) fail(403, "Image unavailable.");
+      const base = cfg.url + "/storage/v1/object/";
+      if (req.method === "DELETE") {
+        const del = await fetch(base + "private-images", { method: "DELETE", headers: { ...serviceHeaders(cfg), "Content-Type": "application/json" }, body: JSON.stringify({ prefixes: [path] }) });
+        if (!del.ok) fail(502, "Image could not be removed.");
+        return send(res, 200, { ok: true });
+      }
+      if (req.method !== "GET") fail(405, "Method not allowed.");
+      const file = await fetch(base + "authenticated/private-images/" + pathUrl(path), { headers: serviceHeaders(cfg) });
+      if (!file.ok) fail(404, "Image not found.");
+      const output = await sharp(await readLimited(file), { limitInputPixels: 40000000 }).rotate().resize({ width: 1800, height: 1800, fit: "inside", withoutEnlargement: true }).webp().toBuffer();
+      res.statusCode = 200; res.setHeader("Content-Type", "image/webp"); return res.end(output);
+    }
+    if (Object.prototype.hasOwnProperty.call(req.query, "media")) {
+      const name = String(req.query.media || "");
+      const role = async () => (await db(cfg, "user_roles", { user_id: "eq." + user, select: "role", limit: "1" }))[0]?.role;
+      if (!name) {
+        if (req.method !== "GET" || !["admin", "super_admin"].includes(await role())) fail(403, "Admin access required.");
+        const list = await fetch(cfg.url + "/storage/v1/object/list/site-media", {
+          method: "POST", headers: { ...serviceHeaders(cfg), "Content-Type": "application/json" },
+          body: JSON.stringify({ prefix: "", limit: 500, sortBy: { column: "created_at", order: "desc" } })
+        });
+        if (!list.ok) fail(502, "Image library unavailable.");
+        const files = await list.json();
+        return send(res, 200, files.filter(f => f.id).map(f => ({ name: f.name, size: f.metadata?.size || 0, type: f.metadata?.mimetype || "", created_at: f.created_at })));
+      }
+      if (!/^[a-zA-Z0-9._-]{1,200}$/.test(name) || name.includes("..")) fail(400, "Invalid image.");
+      if (req.method === "DELETE") {
+        if (!["admin", "super_admin"].includes(await role())) fail(403, "Admin access required.");
+        const del = await fetch(cfg.url + "/storage/v1/object/site-media", {
+          method: "DELETE", headers: { ...serviceHeaders(cfg), "Content-Type": "application/json" }, body: JSON.stringify({ prefixes: [name] })
+        });
+        if (!del.ok) fail(502, "Image could not be deleted.");
+        return send(res, 200, { ok: true });
+      }
+      if (req.method !== "GET") fail(405, "Method not allowed.");
+      const image = await fetch(cfg.url + "/storage/v1/object/authenticated/site-media/" + encodeURIComponent(name), { headers: serviceHeaders(cfg) });
+      if (!image.ok) fail(404, "Image not found.");
+      const bytes = await readLimited(image);
+      const output = await sharp(bytes, { limitInputPixels: 40000000 }).rotate().resize({ width: 1800, height: 1800, fit: "inside", withoutEnlargement: true }).webp().toBuffer();
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "image/webp");
+      return res.end(output);
+    }
     if (req.method === "POST") {
       const path = req.body?.path;
       if (typeof path !== "string" || !path.startsWith(user + "/") || path.includes("..") || path.split("/").length !== 2) fail(403, "Invalid file.");
