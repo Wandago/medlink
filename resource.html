@@ -48,7 +48,7 @@ MedLink.run({ page: "study" }, async ({ api, me }) => {
   MedLink.track("resource_view", { id: r.id, title: r.title, unit: r.unit, type: r.type });
 
   const author = r.author;
-  const saved = await api.savedIds();
+  const saved = await api.savedIds().catch(() => new Set());
   let isSaved = saved.has(r.id);
   let saves = count(r.saved_resources);
   const preview = el("div", { class: "protected-reader", "aria-label": "Resource viewer" });

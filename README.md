@@ -174,3 +174,17 @@ Only staff can read the data. The landing-page footer tells visitors anonymous s
 
 ### Upgrading an existing project
 Re-run the whole of `supabase/schema.sql` in the SQL Editor — it only adds what's missing.
+
+
+### Protected document reader
+
+The in-app reader requires server-only settings in the Vercel project’s Production environment:
+
+- `CLERK_SECRET_KEY` from the same Clerk instance as the publishable key.
+- `SUPABASE_URL` for the project used by MedLink.
+- `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`) from that Supabase project.
+- Optionally `CLERK_AUTHORIZED_PARTIES`, a comma-separated list of trusted app origins.
+
+Never put secret keys in `config.js`, source control or public environment variables. Redeploy after changing settings. Run `supabase/protect_resources.sql` in the Supabase SQL Editor alongside the protected-reader deployment. It makes existing resource buckets private and installs storage rules. Existing files remain in place.
+
+To check the setup, sign in and open a PDF from the Study Library. If viewing fails, check the Vercel function logs for `/api/resource-view` and verify that the production environment has all three settings. A missing file must be restored by its uploader or administrator. Direct storage links should no longer open.
