@@ -1,6 +1,11 @@
 // Authenticated, same-origin resource reader. Never return the original file.
 import { verifyToken } from "@clerk/backend";
 import sharp from "sharp";
+import { createRequire } from "node:module";
+import { dirname, join, sep } from "node:path";
+const require = createRequire(import.meta.url);
+const pdfRoot = dirname(require.resolve("pdfjs-dist/package.json"));
+const pdfAssets = dir => join(pdfRoot, dir) + sep;
 import { createCanvas, DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { unzipSync, strFromU8 } from "fflate";
 import WordExtractor from "word-extractor";
@@ -21,10 +26,15 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 function settings() {
-  const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-  const clerk = process.env.CLERK_SECRET_KEY;
-  if (!/^https:\/\/[^/]+$/.test(url) || !key || !clerk) fail(503, "The protected reader is not configured.");
+  const env = name => (process.env[name] || "").trim().replace(/^["']+|["']+$/g, "");
+  let raw = env("SUPABASE_URL") || env("NEXT_PUBLIC_SUPABASE_URL");
+  const dashboard = /supabase\.com\/dashboard\/project\/([a-z0-9]+)/i.exec(raw);
+  if (dashboard) raw = "https://" + dashboard[1] + ".supabase.co";
+  let url = "";
+  try { const parsed = new URL(raw); if (parsed.protocol === "https:") url = parsed.origin; } catch {}
+  const key = env("SUPABASE_SERVICE_ROLE_KEY") || env("SUPABASE_SECRET_KEY");
+  const clerk = env("CLERK_SECRET_KEY");
+  if (!url || !key || !clerk) fail(503, "Document viewing needs to be configured by the MedLink administrator. Check the Vercel reader credentials.");
   return { url, key, clerk };
 }
 function serviceHeaders(cfg) {
@@ -42,7 +52,11 @@ async function storage(cfg, path, method = "GET") {
   const url = cfg.url + "/storage/v1/object/" + (method === "GET" ? "authenticated/resources/" + pathUrl(path) : "resources");
   const res = await fetch(url, { method, headers: method === "GET" ? headers : { ...headers, "Content-Type":"application/json" },
     body: method === "GET" ? undefined : JSON.stringify({ prefixes: [path] }) });
-  if (!res.ok) fail(502, "The resource file is unavailable.");
+  if (!res.ok) {
+    if (res.status === 404) fail(404, "The uploaded file could not be found in storage. Contact the uploader or administrator.");
+    if (res.status === 401 || res.status === 403) fail(503, "The administrator needs to check the reader's storage credentials.");
+    fail(502, "The resource storage service is unavailable. Please try again.");
+  }
   return res;
 }
 async function readLimited(res) {
@@ -77,11 +91,11 @@ async function textPage(text, page) {
   return { image: await sharp(Buffer.from(svg)).webp().toBuffer(), pages };
 }
 async function render(bytes, row, page) {
-  const ext = (row.file_name || "").split(".").pop().toLowerCase();
+  const ext = (row.file_name || row.file_path || "").split(".").pop().toLowerCase();
   if (ext === "pdf" && bytes.subarray(0, 5).toString() === "%PDF-") {
     pdfModule ||= import("pdfjs-dist/legacy/build/pdf.mjs");
     const pdfjs = await pdfModule;
-    const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: true, isEvalSupported: false, disableFontFace: true });
+    const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, isEvalSupported: false, disableFontFace: true, standardFontDataUrl: pdfAssets("standard_fonts"), cMapUrl: pdfAssets("cmaps"), cMapPacked: true });
     let doc;
     try {
       doc = await task.promise;
@@ -233,19 +247,32 @@ export default async function handler(req, res) {
     const rows = await db(cfg, "resources", { id: "eq." + id, select: "id,author_id,file_path,file_name,file_type", limit: "1" });
     const row = rows[0];
     if (!row) fail(404, "Resource not found.");
-    if (!row.file_path || row.file_path.split("/").length !== 2 || row.file_path.split("/")[0] !== row.author_id || row.file_path.includes("..")) fail(400, "Invalid resource path.");
+    // Older uploads may contain a full Supabase URL instead of a bucket path.
+    // Accept only this project's resources bucket and the uploader's own folder.
+    let filePath = String(row.file_path || "");
+    if (/^https?:\/\//i.test(filePath)) {
+      try {
+        const legacy = new URL(filePath);
+        const match = /^\/storage\/v1\/object\/(?:public\/|authenticated\/|sign\/)?resources\/(.+)$/.exec(legacy.pathname);
+        if (legacy.origin !== cfg.url || !match) fail(400, "Invalid resource path.");
+        filePath = decodeURIComponent(match[1]);
+      } catch { fail(400, "Invalid resource path."); }
+    } else if (filePath.startsWith("resources/")) {
+      filePath = filePath.slice("resources/".length);
+    }
+    if (filePath.split("/").length !== 2 || filePath.split("/")[0] !== row.author_id || filePath.includes("..") || /[\\\x00-\x1f]/.test(filePath)) fail(400, "This older upload has an invalid storage path. Contact the administrator.");
     if (req.method === "DELETE") {
       if (row.author_id !== user) {
         const roles = await db(cfg, "user_roles", { user_id: "eq." + user, select: "role", limit: "1" });
         if (!["admin", "super_admin", "moderator"].includes(roles[0]?.role)) fail(403, "You cannot delete this resource.");
       }
       await db(cfg, "resources", { id: "eq." + id }, "DELETE");
-      await storage(cfg, row.file_path, "DELETE");
+      await storage(cfg, filePath, "DELETE");
       return send(res, 200, { ok: true });
     }
     const page = Number(req.query.page || 1);
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000) fail(400, "Invalid page.");
-    const bytes = await readLimited(await storage(cfg, row.file_path));
+    const bytes = await readLimited(await storage(cfg, filePath));
     const result = await render(bytes, row, page);
     if (result.unsupported) return send(res, 200, { kind: "unavailable", message: "This older file format cannot be displayed in the reader. Ask the uploader to share a PDF or text version." });
     res.statusCode = 200;
@@ -253,7 +280,9 @@ export default async function handler(req, res) {
     res.setHeader("X-Page-Count", String(result.pages));
     const mark = '<svg xmlns="http://www.w3.org/2000/svg" width="340" height="34"><rect width="340" height="34" rx="5" fill="#14264a" fill-opacity=".65"/><text x="10" y="23" font-family="sans-serif" font-size="13" fill="white">MedLink · ' + escapeXml(user.slice(0, 35)) + '</text></svg>';
     const meta = await sharp(result.image).metadata();
-    const stamp = await sharp(Buffer.from(mark)).resize({ width: Math.min(340, meta.width), withoutEnlargement: true }).png().toBuffer();
+    const scale = Math.min(1, meta.width / 340, meta.height / 34);
+    if (scale < 0.15) return res.end(result.image);
+    const stamp = await sharp(Buffer.from(mark)).resize({ width: Math.max(1, Math.floor(340 * scale)), height: Math.max(1, Math.floor(34 * scale)), fit: "fill" }).png().toBuffer();
     res.end(await sharp(result.image).composite([{ input: stamp, gravity: "southeast" }]).webp().toBuffer());
   } catch (err) {
     console.error("Resource viewer:", err.status || 500, err.status ? err.message : "Rendering failed");
