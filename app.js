@@ -607,9 +607,11 @@
     var headers = { Authorization: "Bearer " + token };
     if (options.cleanup) headers["Content-Type"] = "application/json";
     var res = await fetch(url, { method: options.method || "GET", headers: headers, body: options.cleanup ? JSON.stringify({ path: options.cleanup }) : undefined, cache: "no-store" });
-    if (!res.ok) {
+    if (!res.ok || !(res.headers.get("content-type") || "").match(/application\/json|image\/webp/i)) {
       var detail = await res.json().catch(function () { return {}; });
-      throw new Error(detail.error || "This resource could not be opened.");
+      if (res.status === 401) throw new Error("Your session has expired. Sign in again to view this resource.");
+      if (res.status === 404 && !detail.error) throw new Error("The document reader is unavailable. Contact the MedLink administrator.");
+      throw new Error(detail.error || "The document reader could not be reached. Try again or contact the administrator.");
     }
     if (options.method === "DELETE") return;
     if ((res.headers.get("content-type") || "").includes("application/json")) return res.json();
