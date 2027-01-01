@@ -278,11 +278,25 @@ MedLink.run({ page: "planner" }, async ({ api, me }) => {
     const ttWrap = el("div", { class: "timetable-wrap" });
     const savedTT = loadTimetable();
     if (savedTT) {
-      const img = el("img", { class: "timetable-img", src: savedTT, alt: "School timetable" });
-      img.addEventListener("click", () => MedLink.modal("School Timetable", el("img", { class: "timetable-img", src: savedTT, alt: "School timetable enlarged" })));
+      const img = el("img", { class: "timetable-img", alt: "School timetable" });
+      async function fillTimetable(node) {
+        if (savedTT.startsWith("private:")) return api.showPrivateImage(node, savedTT.slice(8));
+        if (savedTT.startsWith("data:image/")) {
+          const blob = await (await fetch(savedTT)).blob();
+          const path = await api.uploadPrivateImage(new File([blob], "timetable", { type: blob.type }));
+          saveTimetable("private:" + path);
+          return api.showPrivateImage(node, path);
+        }
+      }
+      fillTimetable(img).catch(() => { img.alt = "Timetable unavailable"; });
+      img.addEventListener("click", () => {
+        const enlarged = el("img", { class: "timetable-img", alt: "School timetable enlarged" });
+        fillTimetable(enlarged).catch(() => { enlarged.alt = "Timetable unavailable"; });
+        MedLink.modal("School Timetable", enlarged);
+      });
       ttWrap.replaceChildren(img, el("div", { style: "position:absolute;top:8px;right:8px;display:flex;gap:6px;" }, [
         el("button", { type: "button", class: "btn btn-soft btn-sm", onclick: (e) => { e.stopPropagation(); openTimetableModal(); } }, ["Replace"]),
-        el("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: (e) => { e.stopPropagation(); if (confirm("Remove your timetable photo?")) { saveTimetable(null); renderView(); } } }, ["Remove"])
+        el("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: (e) => { e.stopPropagation(); if (confirm("Remove your timetable photo?")) { if (savedTT.startsWith("private:")) api.removePrivateImage(savedTT.slice(8)).catch(() => {}); saveTimetable(null); renderView(); } } }, ["Remove"])
       ]));
     } else {
       ttWrap.appendChild(el("div", { class: "timetable-placeholder", onclick: () => openTimetableModal() }, [
@@ -377,25 +391,22 @@ MedLink.run({ page: "planner" }, async ({ api, me }) => {
 
   // ---- timetable upload modal (photo stored locally, instant to re-open) ----
   function openTimetableModal() {
-    const input = el("input", { type: "file", accept: "image/*", style: "display:none;" });
-    input.addEventListener("change", () => {
+    const input = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp", style: "display:none;" });
+    input.addEventListener("change", async () => {
       const file = input.files && input.files[0];
       if (!file) return;
       if (file.size > 4 * 1024 * 1024) {
-        MedLink.toast("Image is too large — please pick one under 4MB.", "error");
+        MedLink.toast("Choose an image under 4 MB.", "error");
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          saveTimetable(String(reader.result));
-          MedLink.toast("Timetable saved! You'll see it here every time.", "success");
-          renderView();
-        } catch (e) {
-          MedLink.toast("Couldn't save the timetable — storage is full. Try a smaller image.", "error");
-        }
-      };
-      reader.readAsDataURL(file);
+      try {
+        const previous = loadTimetable();
+        const path = await api.uploadPrivateImage(file);
+        saveTimetable("private:" + path);
+        if (previous && previous.startsWith("private:")) api.removePrivateImage(previous.slice(8)).catch(() => {});
+        MedLink.toast("Timetable saved.", "success");
+        renderView();
+      } catch (error) { MedLink.toast(error.message || "Couldn't save the timetable.", "error"); }
     });
     input.click();
   }
